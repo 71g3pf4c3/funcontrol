@@ -37,11 +37,20 @@ func IsBusy(err error) bool {
 }
 
 // Discover returns chip name -> absolute hwmon dir. Re-run any time; cheap.
+// Discover returns chip name -> absolute hwmon dir. Re-run any time; cheap.
+//
+// Duplicate names are NOT an error: machines routinely have several chips
+// with one name (verified: spd5118 per DDR5 DIMM; nvme per drive; amdgpu
+// per card). The first dir in sorted order wins, deterministically —
+// well-defined, and good enough for any chip a fan config targets
+// (superio/EC chips are unique on the LPC bus). Callers that care about
+// multi-instance chips use Probe(), which lists every dir.
 func (s *Sys) Discover() (map[string]string, error) {
 	dirs, err := filepath.Glob(filepath.Join(s.Root, "hwmon*"))
 	if err != nil {
 		return nil, err
 	}
+	sort.Strings(dirs)
 	out := map[string]string{}
 	for _, d := range dirs {
 		raw, err := os.ReadFile(filepath.Join(d, "name"))
@@ -52,10 +61,9 @@ func (s *Sys) Discover() (map[string]string, error) {
 		if name == "" {
 			continue
 		}
-		if _, dup := out[name]; dup {
-			return nil, fmt.Errorf("duplicate hwmon chip name %q (dirs %s and %s)", name, out[name], d)
+		if _, dup := out[name]; !dup {
+			out[name] = d
 		}
-		out[name] = d
 	}
 	return out, nil
 }

@@ -95,15 +95,18 @@ func TestHoldHysteresis(t *testing.T) {
 		t.Fatalf("drop after let-go: got %d, want 80 (tctl curve only, floor 72 < 80)", target)
 	}
 
-	// floor clamps the max-of-curves result
+	// floor clamps the max-of-curves result: cold sensors still sit at
+	// each curve's entry pwm (bash parity: rear idle = 80, the tctl
+	// curve's floor arg — the 72 floor only matters when BOTH sources
+	// are absent)
 	r["tctl"] = reading{mc(40), true, false}
 	r["systin"] = reading{mc(50), true, false}
 	target, _ = c.evalChannel(c.cfg.Channels[0], r)
-	if target != 72 {
-		t.Fatalf("floor clamp: got %d, want 72", target)
+	if target != 80 {
+		t.Fatalf("cold max-of-curves: got %d, want 80", target)
 	}
 
-	// one sensor wedged (absent): the other still defends; floor still applies
+	// one sensor wedged (absent): the other still defends
 	r["tctl"] = reading{mc(60), true, false}
 	r["systin"] = reading{}
 	target, _ = c.evalChannel(c.cfg.Channels[0], r)
@@ -121,12 +124,23 @@ func TestHoldHysteresis(t *testing.T) {
 
 // The S3 wedge on real hardware: nct6775 external diode latches at exactly
 // 127.0°C. Plausibility must mark the sensor absent within one tick.
-func TestSensorWedgeLatched127(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "nct6799")
+// mkChip builds a fake sysfs hwmon tree: <root>/hwmon0/name contains the
+// chip name, sensor files live next to it — mirroring Discover()'s glob.
+func mkChip(t *testing.T, root, name string) string {
+	t.Helper()
+	dir := filepath.Join(root, "hwmon0")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "name"), []byte(name+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestSensorWedgeLatched127(t *testing.T) {
+	root := t.TempDir()
+	dir := mkChip(t, root, "nct6799")
 	if err := hwmon.WriteInt(dir, "temp1_input", 127000); err != nil {
 		t.Fatal(err)
 	}
@@ -164,8 +178,7 @@ func TestSensorWedgeLatched127(t *testing.T) {
 // cache until stale_after expires.
 func TestSensorUnreadableFallsBackToCache(t *testing.T) {
 	root := t.TempDir()
-	dir := filepath.Join(root, "nct6799")
-	os.MkdirAll(dir, 0o755)
+	dir := mkChip(t, root, "nct6799")
 	hwmon.WriteInt(dir, "temp1_input", 55000)
 
 	cfg := &config.Config{
