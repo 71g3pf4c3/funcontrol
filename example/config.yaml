@@ -1,0 +1,88 @@
+# funcontrol — example/reference config (a real machine: pisuse)
+#
+# Channel map (verified solo-run, each pwm @255 alone):
+#   pwm1 = rear A12x25 on the case rear wall
+#   pwm2 = NH-D15S NF-A15 CPU cooler
+#   pwm3 = TOP splitter, 2x A12x25
+#   pwm6 = BOTTOM splitter, 2x A12x25
+# Sensors:
+#   tctl   = k10temp temp1   (CPU Tctl)
+#   systin = nct6799 temp1   (case air diode; latches at 127°C after bad S3 — plausibility-clamped)
+#   gmem   = amdgpu temp3    (GDDR6 memory temp)
+#
+# Run `funcontrol -probe` to map YOUR machine before copying this.
+
+interval: 2s
+state_file: /run/funcontrol/state.json
+on_exit: full
+
+# nct6775: S3 resume resets pwmN_enable to 0 (= full-on). Re-asserted
+# every tick while the daemon runs (it survives suspend, it is not a
+# suspend unit).
+manual_pwm:
+  - {chip: nct6799, pwm: 1}
+  - {chip: nct6799, pwm: 2}
+  - {chip: nct6799, pwm: 3}
+  - {chip: nct6799, pwm: 6}
+
+sensors:
+  tctl:
+    chip: k10temp
+    temp: temp1_input
+  systin:
+    chip: nct6799
+    temp: temp1_input
+    # the Super I/O external diode latches at exactly 127000 m°C when
+    # wedged (== the unconnected AUXTIN value); treat >= 115000 as absent
+    plausibility_max_mc: 115000
+  gmem:
+    chip: amdgpu
+    temp: temp3_input
+
+channels:
+  # CPU cooler: pure Tctl curve — a CPU fan follows CPU temperature.
+  - name: cpu-cooler
+    floor: 65
+    outputs:
+      - {chip: nct6799, pwm: 2}
+    sources:
+      - sensor: tctl
+        curve: [[70000, 65], [90000, 255]]
+        hysteresis_mc: 5000
+
+  # Top splitter: pure case air (SYSTIN). Reacts to ANY heat source.
+  - name: top-splitter
+    floor: 48
+    outputs:
+      - {chip: nct6799, pwm: 3}
+    sources:
+      - sensor: systin
+        curve: [[58000, 48], [75000, 255]]
+        hysteresis_mc: 5000
+
+  # Bottom splitter: pure GPU memory — pushes cold air into the card,
+  # junction -3-5°C and the card fan 400-600 rpm lower.
+  - name: bottom-splitter
+    floor: 48
+    outputs:
+      - {chip: nct6799, pwm: 6}
+    sources:
+      - sensor: gmem
+        curve: [[70000, 48], [110000, 255]]
+        hysteresis_mc: 5000
+
+  # Rear: max of Tctl and a stretched SYSTIN curve (58->90 keeps the
+  # loudest-per-rpm fan sub-whine in games; Tctl term stays steep so CPU
+  # heat still gets full flow). Two sensors -> one fan: fancontrol cannot.
+  - name: rear
+    combine: max
+    floor: 72
+    outputs:
+      - {chip: nct6799, pwm: 1}
+    sources:
+      - sensor: tctl
+        curve: [[70000, 80], [90000, 255]]
+        hysteresis_mc: 5000
+      - sensor: systin
+        curve: [[58000, 72], [90000, 255]]
+        hysteresis_mc: 5000

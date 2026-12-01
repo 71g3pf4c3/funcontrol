@@ -1,0 +1,5 @@
+/result
+/dist
+/vendor/
+*.test
+coverage.out
